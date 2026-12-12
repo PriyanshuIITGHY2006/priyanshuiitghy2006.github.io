@@ -334,3 +334,23 @@ a.gl-card .gl-meta { padding-top: 14px; }
 }
 .list, [data-theme="dark"] .list { background: var(--theme); }
 .post-entry:hover .entry-header h2 { color: var(--accent); }
+
+.webring {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.footer .webring a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--secondary);
+  text-decoration: none;
+  transition: color 0.15s, transform 0.15s;
+}
+.footer .webring a:hover { color: var(--primary); }
+.webring-arrow svg { width: 18px; height: 18px; }
+.webring-logo svg { width: 22px; height: 22px; }
+.footer .webring-arrow:first-child:hover { transform: translateX(-2px); }
+.footer .webring-arrow:last-child:hover { transform: translateX(2px); }
