@@ -18,3 +18,7 @@
   await mermaid.run();
 </script>
 {{- end }}
+{{- /* Site analytics (static/js/a.js -> supabase/functions/site-pulse). Production builds only, so `hugo server` is never counted. */ -}}
+{{- if and hugo.IsProduction site.Params.supabaseUrl }}
+<script defer src="{{ "js/a.js" | relURL }}?v={{ readFile "static/js/a.js" | crypto.MD5 }}" data-endpoint="{{ site.Params.supabaseUrl }}/functions/v1/site-pulse"></script>
+{{- end }}

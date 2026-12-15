@@ -51,12 +51,13 @@ function renderLogin(container: HTMLElement): void {
 }
 
 // ── Panel ──────────────────────────────────────────────────────────────────
-type Tab = "posts" | "achievements" | "images" | "resume";
+type Tab = "posts" | "achievements" | "images" | "resume" | "analytics";
 const TABS: { id: Tab; label: string }[] = [
   { id: "posts", label: "Posts" },
   { id: "achievements", label: "Achievements" },
   { id: "images", label: "Images" },
   { id: "resume", label: "Resume" },
+  { id: "analytics", label: "Analytics" },
 ];
 
 let currentTab: Tab = "posts";
@@ -136,6 +137,9 @@ function loadTab(container: HTMLElement): void {
     case "achievements": void renderAchievements(content); break;
     case "images": void renderImages(content); break;
     case "resume": void renderResume(content); break;
+    case "analytics":
+      void import("./analytics").then(({ renderAnalytics }) => renderAnalytics(content));
+      break;
   }
 }
 
