@@ -125,6 +125,23 @@ async function rpc<T>(fn: string, args: Record<string, unknown> = {}): Promise<T
 
 function iso(d: Date): string { return d.toISOString(); }
 
+// Paths, titles and referrers come from visitors, and anyone can send
+// made-up values. Links are only built from a site path ("/...") or an
+// http(s) URL, so a value like "javascript:..." never becomes a link.
+const SITE = "https://priyanshudebnath.me";
+function sitePathUrl(path: string): string | null {
+  return /^\/(?!\/)/.test(path) ? SITE + path : null;
+}
+function externalUrl(u: string | null): string | null {
+  if (!u) return null;
+  try {
+    const url = new URL(u);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Shell ──────────────────────────────────────────────────────────────────
 export function renderAnalytics(el: HTMLElement): void {
   window.clearInterval(liveTimer);
@@ -587,7 +604,7 @@ async function loadJourney(root: HTMLElement, d: HTMLDetailsElement, s: SessionR
     const steps = [
       ...detail.pageviews.map((p) => ({ ts: p.ts, html: `
         <span class="an-step-kind">Viewed</span>
-        <span><a href="${esc(p.path)}" target="_blank" rel="noopener">${esc(p.title || p.path)}</a>
+        <span>${sitePathUrl(p.path) ? `<a href="${esc(sitePathUrl(p.path)!)}" target="_blank" rel="noopener noreferrer">${esc(p.title || p.path)}</a>` : esc(p.title || p.path)}
         <span class="note">${esc(p.path)}</span></span>
         <span class="note nowrap">${fmtDur(p.duration_ms)} · ${p.max_scroll}% scrolled</span>` })),
       ...detail.events.map((e) => ({ ts: e.ts, html: `
@@ -601,7 +618,7 @@ async function loadJourney(root: HTMLElement, d: HTMLDetailsElement, s: SessionR
         <dt>Network</dt><dd>${esc(s.org ?? "Unknown")}</dd>
         <dt>Device</dt><dd>${esc([s.device, s.os, s.browser, s.screen].filter(Boolean).join(" · "))}</dd>
         <dt>Language</dt><dd>${esc(s.language ?? "?")}</dd>
-        <dt>Came from</dt><dd>${s.referrer ? `<a href="${esc(s.referrer)}" target="_blank" rel="noopener noreferrer">${esc(s.referrer)}</a>` : "Direct / unknown"}${s.utm_source ? ` · utm: ${esc([s.utm_source, s.utm_campaign].filter(Boolean).join(" / "))}` : ""}</dd>
+        <dt>Came from</dt><dd>${externalUrl(s.referrer) ? `<a href="${esc(externalUrl(s.referrer)!)}" target="_blank" rel="noopener noreferrer">${esc(s.referrer!)}</a>` : s.referrer ? esc(s.referrer) : "Direct / unknown"}${s.utm_source ? ` · utm: ${esc([s.utm_source, s.utm_campaign].filter(Boolean).join(" / "))}` : ""}</dd>
         <dt>Visitor</dt><dd><code>${esc(s.visitor_id.slice(0, 12))}</code> · first seen ${esc(fmtTime(s.visitor_first_seen))} · ${s.visitor_sessions} visit${s.visitor_sessions === 1 ? "" : "s"} total
           ${s.visitor_sessions > 1 ? ` · <button class="btn an-all" type="button">Show all their visits</button>` : ""}</dd>
       </dl>

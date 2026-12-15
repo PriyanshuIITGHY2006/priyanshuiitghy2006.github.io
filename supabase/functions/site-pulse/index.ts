@@ -160,6 +160,16 @@ Deno.serve(async (req) => {
   if (!UUID_RE.test(String(p.sid))) return new Response(null, { status: 400, headers });
   if (p.t !== "ev" && !UUID_RE.test(String(p.pvid))) return new Response(null, { status: 400, headers });
 
+  // Paths must be site paths and referrers http(s) URLs; anything else is
+  // dropped so it can never be stored or rendered as a link.
+  for (const k of ["path", "prev"]) {
+    if (p[k] !== undefined && p[k] !== "" && !/^\/(?!\/)/.test(String(p[k]))) {
+      if (k === "path") return new Response(null, { status: 400, headers });
+      p[k] = "";
+    }
+  }
+  if (typeof p.ref === "string" && p.ref && !/^https?:\/\//i.test(p.ref)) p.ref = "";
+
   if (typeof p.vid === "string" && VID_RE.test(p.vid)) {
     p.kind = "stored";
   } else {
