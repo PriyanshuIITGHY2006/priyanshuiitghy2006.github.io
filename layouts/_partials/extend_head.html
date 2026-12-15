@@ -1,3 +1,9 @@
+{{- /* Content Security Policy. GitHub Pages cannot send headers, so it is a meta tag.
+     Scripts may only come from this site (plus GitHub gist embeds); plugins are off
+     and <base> cannot be rewritten. Inline scripts stay allowed because the theme
+     uses them; no page content is user-submitted. */ -}}
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://gist.github.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="google-site-verification" content="_0Zr01vUb5OQs66Bhi2lOww_L1g5zJ_a-pFmvAg9MDo" />
 {{- /* Rendering the content first lets render-passthrough.html mark pages that have math. */ -}}
 {{- $noop := .WordCount }}
@@ -12,11 +18,9 @@
 {{ partial "script.html" "js/binviz.js" }}
 {{- end }}
 {{- if .Store.Get "hasMermaid" }}
-<script type="module">
-  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs";
-  mermaid.initialize({ startOnLoad: false, theme: document.body.classList.contains("dark") ? "dark" : "neutral" });
-  await mermaid.run();
-</script>
+{{- /* Self-hosted (static/js/vendor), so no CDN can run code on this site. */}}
+{{ partial "script.html" "js/vendor/mermaid.min.js" }}
+{{ partial "script.html" "js/mermaid-init.js" }}
 {{- end }}
 {{- /* Site analytics (static/js/a.js -> supabase/functions/site-pulse). Production builds only, so `hugo server` is never counted. */ -}}
 {{- if and hugo.IsProduction site.Params.supabaseUrl }}
