@@ -193,8 +193,10 @@ async function renameMedia(fromSrc: string, toName: string): Promise<{ src: stri
 // Deleting a post moves it, and the files made only for it, to
 // deleted/<slug>/ with their paths kept underneath. Hugo and the LaTeX
 // workflow never look there, so nothing of the post stays on the site, and
-// moving the files back restores it. Files that another page or a
-// site_images row still uses stay where they are and are returned in `kept`.
+// moving the files back restores it. If the slug was deleted before, the new
+// copy goes to deleted/<slug>.2/ (then .3) so two posts never mix. Files that
+// another page, a site_images row or an achievement link still uses stay
+// where they are and are returned in `kept`.
 const DELETED_DIR = "deleted";
 
 async function gitApi(path: string, init?: RequestInit) {
@@ -207,7 +209,7 @@ function decodePath(path: string): string {
   try { return decodeURIComponent(path); } catch { return path; }
 }
 
-async function deletePost(slug: string): Promise<{ deleted: boolean; moved: string[]; kept: string[] }> {
+async function deletePost(slug: string): Promise<{ deleted: boolean; folder: string; moved: string[]; kept: string[] }> {
   const postPath = `${POSTS_DIR}/${slug}.md`;
   const headSha: string = (await gitApi(`/ref/heads/${GITHUB_BRANCH}`)).object.sha;
   const baseTree: string = (await gitApi(`/commits/${headSha}`)).tree.sha;
@@ -215,7 +217,10 @@ async function deletePost(slug: string): Promise<{ deleted: boolean; moved: stri
   if (listing.truncated) throw new Error("The repository listing is incomplete, so nothing was deleted.");
   const files = (listing.tree as { path: string; mode: string; type: string; sha: string }[]).filter((f) => f.type === "blob");
   const post = files.find((f) => f.path === postPath);
-  if (!post) return { deleted: false, moved: [], kept: [] };
+  if (!post) return { deleted: false, folder: "", moved: [], kept: [] };
+
+  let folder = `${DELETED_DIR}/${slug}`;
+  for (let n = 2; files.some((f) => f.path.startsWith(`${folder}/`)); n++) folder = `${DELETED_DIR}/${slug}.${n}`;
 
   const readBlob = async (sha: string) => base64ToUtf8((await gitApi(`/blobs/${sha}`)).content);
 
@@ -228,11 +233,16 @@ async function deletePost(slug: string): Promise<{ deleted: boolean; moved: stri
   let kept: string[] = [];
   if (media.length) {
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!);
-    const { data, error } = await supabase.from("site_images").select("src");
+    const [images, achievements] = await Promise.all([
+      supabase.from("site_images").select("src"),
+      supabase.from("achievements").select("link_href"),
+    ]);
+    const error = images.error ?? achievements.error;
     if (error) throw new Error(`Couldn't check which files are still in use: ${error.message}`);
-    const listed = new Set((data as { src: string }[]).map((row) => decodePath(row.src).replace(/^\//, "")));
+    const listed = new Set((images.data as { src: string }[]).map((row) => decodePath(row.src).replace(/^\//, "")));
     const otherPages = files.filter((f) => f.path.startsWith("content/") && f.path.endsWith(".md") && f.path !== postPath);
-    const otherText = (await Promise.all(otherPages.map((f) => readBlob(f.sha)))).join("\n");
+    const links = (achievements.data as { link_href: string | null }[]).map((row) => row.link_href ?? "");
+    const otherText = [...(await Promise.all(otherPages.map((f) => readBlob(f.sha)))), ...links].join("\n");
     kept = media.map((f) => f.path).filter((path) => {
       const src = path.replace(/^static\//, "");
       return listed.has(src) || [src, encodeURI(src), src.split("/").map(encodeURIComponent).join("/")].some((form) => otherText.includes(form));
@@ -245,7 +255,7 @@ async function deletePost(slug: string): Promise<{ deleted: boolean; moved: stri
     body: JSON.stringify({
       base_tree: baseTree,
       tree: moving.flatMap((f) => [
-        { path: `${DELETED_DIR}/${slug}/${f.path}`, mode: f.mode, type: "blob", sha: f.sha },
+        { path: `${folder}/${f.path}`, mode: f.mode, type: "blob", sha: f.sha },
         { path: f.path, mode: f.mode, type: "blob", sha: null },
       ]),
     }),
@@ -255,7 +265,7 @@ async function deletePost(slug: string): Promise<{ deleted: boolean; moved: stri
     body: JSON.stringify({ message: `Delete blog post: ${slug}`, tree: tree.sha, parents: [headSha] }),
   });
   await gitApi(`/refs/heads/${GITHUB_BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: commit.sha }) });
-  return { deleted: true, moved: moving.map((f) => f.path), kept };
+  return { deleted: true, folder, moved: moving.map((f) => f.path), kept };
 }
 
 Deno.serve(async (req) => {

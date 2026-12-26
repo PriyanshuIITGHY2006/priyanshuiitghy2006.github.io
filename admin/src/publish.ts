@@ -52,10 +52,10 @@ export function readPost(slug: string): Promise<{ exists: boolean; content: stri
 
 /**
  * Moves the post and the files made only for it (PDF, LaTeX, cover, diagrams)
- * to deleted/<slug>/ in the repo, off the site. `kept` lists files left in
+ * to `folder` (deleted/<slug>/) in the repo, off the site. `kept` lists files left in
  * place because something else uses them.
  */
-export function deletePost(slug: string): Promise<{ deleted: boolean; kept?: string[] }> {
+export function deletePost(slug: string): Promise<{ deleted: boolean; folder?: string; kept?: string[] }> {
   return callGithubPublish({ action: "delete_file", path: `${POSTS_DIR}/${slug}.md` });
 }
 
