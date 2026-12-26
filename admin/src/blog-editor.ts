@@ -397,12 +397,13 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
   }
 
   async function removePost(slug: string, btn: HTMLButtonElement): Promise<void> {
-    if (!(await confirmDialog(`Delete the post "${slug}"? Its file is removed from GitHub.`))) return;
+    if (!(await confirmDialog(`Delete the post "${slug}"? The post, its PDF, LaTeX, cover and diagrams leave the site. A copy stays in deleted/${slug}/ on GitHub.`))) return;
     btn.disabled = true;
     try {
-      await deletePost(slug);
+      const { kept = [] } = await deletePost(slug);
       if (editingSlug === slug) resetComposer();
-      status(`Deleted "${slug}".`, true);
+      const keptNote = kept.length ? ` Still online because something else uses them: ${kept.map((p) => p.replace(/^static\//, "")).join(", ")}.` : "";
+      status(`Deleted "${slug}". It leaves the site once the deploy finishes (about 1-2 min). Your browser may show a saved copy for up to 10 more minutes.${keptNote}`, true);
       void refreshPostList();
     } catch (err) {
       status(`Delete error: ${err instanceof Error ? err.message : String(err)}`, false);
