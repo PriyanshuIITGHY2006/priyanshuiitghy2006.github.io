@@ -84,7 +84,34 @@ export function buildPost(f: PostFields, body: string): string {
     lines.push("cover:", `  image: ${q(f.cover.trim())}`, "  relative: false", "  hiddenInList: true");
   }
   if (f.pdf.trim()) lines.push(`pdf: ${q(f.pdf.trim())}`);
-  for (const [k, v] of Object.entries(f.extra)) lines.push(`${k}: ${yamlValue(v, "")}`);
+  for (const [k, v] of Object.entries(f.extra)) {
+    // Unticking Draft in the form publishes the post, so it is no longer archived.
+    if (k === "archived" && !f.draft) continue;
+    lines.push(`${k}: ${yamlValue(v, "")}`);
+  }
   lines.push("---", body.replace(/\s*$/, "\n"));
   return lines.join("\n");
+}
+
+export type PostState = "live" | "draft" | "archived";
+
+/**
+ * An archived post is a draft with an extra `archived: true`. Hugo leaves
+ * drafts out of the build; the extra key only tells the admin that the post
+ * was live before, unlike a draft that was never published.
+ */
+export function postState(file: string): PostState {
+  const { fields } = parsePost(file);
+  if (!fields.draft) return "live";
+  return fields.extra.archived === true ? "archived" : "draft";
+}
+
+/** Archives or restores a post by editing only those two lines; everything else keeps its exact bytes. */
+export function setArchived(file: string, archived: boolean): string {
+  const m = file.match(/^(---\r?\n)([\s\S]*?)(\r?\n)(---(?:\r?\n[\s\S]*)?)$/);
+  if (!m) throw new Error("The post has no front matter.");
+  const [, open, frontMatter, eol, rest] = m;
+  const lines = frontMatter.split(eol).filter((l) => !/^(draft|archived):/.test(l));
+  if (archived) lines.push("draft: true", "archived: true");
+  return open + lines.join(eol) + eol + rest;
 }
