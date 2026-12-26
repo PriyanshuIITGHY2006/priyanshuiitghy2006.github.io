@@ -2,6 +2,9 @@
 baseURL: "https://priyanshudebnath.me/"
 locale: en-us
 title: Priyanshu Debnath
+# Post dates are written in Indian time. Read as UTC, a post published between
+# midnight and 5:30 AM would count as future-dated and be left off the site.
+timeZone: Asia/Kolkata
 theme: PaperMod
 
 enableRobotsTXT: true
