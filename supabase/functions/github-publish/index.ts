@@ -190,6 +190,74 @@ async function renameMedia(fromSrc: string, toName: string): Promise<{ src: stri
   return { src: toSrc, updatedPosts: postChanges.map((p) => p.path) };
 }
 
+// Deleting a post moves it, and the files made only for it, to
+// deleted/<slug>/ with their paths kept underneath. Hugo and the LaTeX
+// workflow never look there, so nothing of the post stays on the site, and
+// moving the files back restores it. Files that another page or a
+// site_images row still uses stay where they are and are returned in `kept`.
+const DELETED_DIR = "deleted";
+
+async function gitApi(path: string, init?: RequestInit) {
+  const res = await githubFetch(`${GITHUB_API}/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git${path}`, init);
+  if (!res.ok) throw new Error(`GitHub ${init?.method ?? "GET"} ${path} failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  return res.json();
+}
+
+function decodePath(path: string): string {
+  try { return decodeURIComponent(path); } catch { return path; }
+}
+
+async function deletePost(slug: string): Promise<{ deleted: boolean; moved: string[]; kept: string[] }> {
+  const postPath = `${POSTS_DIR}/${slug}.md`;
+  const headSha: string = (await gitApi(`/ref/heads/${GITHUB_BRANCH}`)).object.sha;
+  const baseTree: string = (await gitApi(`/commits/${headSha}`)).tree.sha;
+  const listing = await gitApi(`/trees/${baseTree}?recursive=1`);
+  if (listing.truncated) throw new Error("The repository listing is incomplete, so nothing was deleted.");
+  const files = (listing.tree as { path: string; mode: string; type: string; sha: string }[]).filter((f) => f.type === "blob");
+  const post = files.find((f) => f.path === postPath);
+  if (!post) return { deleted: false, moved: [], kept: [] };
+
+  const readBlob = async (sha: string) => base64ToUtf8((await gitApi(`/blobs/${sha}`)).content);
+
+  // The PDF is normally <slug>.pdf, but the post can name another one.
+  const pdf = frontMatterValue(await readBlob(post.sha), "pdf").replace(/^\//, "");
+  const pdfPaths = [`static/gallery-media/${slug}.pdf`, ...(pdf.startsWith("gallery-media/") ? [`static/${decodePath(pdf)}`] : [])];
+  const media = files.filter((f) => pdfPaths.includes(f.path) || f.path.startsWith(`static/blog-media/${slug}/`));
+  const sources = files.filter((f) => f.path === `latex/${slug}.tex` || f.path.startsWith(`assets/diagrams/${slug}/`));
+
+  let kept: string[] = [];
+  if (media.length) {
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!);
+    const { data, error } = await supabase.from("site_images").select("src");
+    if (error) throw new Error(`Couldn't check which files are still in use: ${error.message}`);
+    const listed = new Set((data as { src: string }[]).map((row) => decodePath(row.src).replace(/^\//, "")));
+    const otherPages = files.filter((f) => f.path.startsWith("content/") && f.path.endsWith(".md") && f.path !== postPath);
+    const otherText = (await Promise.all(otherPages.map((f) => readBlob(f.sha)))).join("\n");
+    kept = media.map((f) => f.path).filter((path) => {
+      const src = path.replace(/^static\//, "");
+      return listed.has(src) || [src, encodeURI(src), src.split("/").map(encodeURIComponent).join("/")].some((form) => otherText.includes(form));
+    });
+  }
+
+  const moving = [post, ...sources, ...media.filter((f) => !kept.includes(f.path))];
+  const tree = await gitApi("/trees", {
+    method: "POST",
+    body: JSON.stringify({
+      base_tree: baseTree,
+      tree: moving.flatMap((f) => [
+        { path: `${DELETED_DIR}/${slug}/${f.path}`, mode: f.mode, type: "blob", sha: f.sha },
+        { path: f.path, mode: f.mode, type: "blob", sha: null },
+      ]),
+    }),
+  });
+  const commit = await gitApi("/commits", {
+    method: "POST",
+    body: JSON.stringify({ message: `Delete blog post: ${slug}`, tree: tree.sha, parents: [headSha] }),
+  });
+  await gitApi(`/refs/heads/${GITHUB_BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: commit.sha }) });
+  return { deleted: true, moved: moving.map((f) => f.path), kept };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -287,19 +355,8 @@ Deno.serve(async (req) => {
       if (typeof path !== "string" || !isReadableDeletablePath(path)) {
         return json({ error: "Invalid or disallowed path" }, 400);
       }
-      const sha = await getFileSha(path);
-      if (!sha) {
-        return json({ ok: true, deleted: false });
-      }
-      const res = await githubFetch(repoContentsUrl(path), {
-        method: "DELETE",
-        body: JSON.stringify({ message: `Delete ${path}`, sha, branch: GITHUB_BRANCH }),
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(`GitHub delete of ${path} failed (${res.status}): ${text.slice(0, 300)}`);
-      }
-      return json({ ok: true, deleted: true });
+      const result = await deletePost(path.slice(POSTS_DIR.length + 1, -".md".length));
+      return json({ ok: true, ...result });
     }
 
     return json({ error: "Unknown action" }, 400);
