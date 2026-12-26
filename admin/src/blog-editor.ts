@@ -1,4 +1,4 @@
-// Posts tab: the list of posts in content/posts/ (Edit / LaTeX / Delete)
+// Posts tab: the list of posts in content/posts/ (Edit / LaTeX / Archive / Delete)
 // and a composer for the front matter and Markdown body, with a live preview.
 //
 // Publish commits content/posts/<slug>.md through the github-publish edge
@@ -8,7 +8,7 @@
 
 import { supabase, loadAllSiteImages, type DBSiteImage } from "./supabase";
 import { publishPost, publishLatex, readPost, deletePost, listPosts, uploadFileToGithub, POSTS_DIR } from "./publish";
-import { parsePost, buildPost, type PostFields } from "./frontmatter";
+import { parsePost, buildPost, postState, setArchived, type PostFields, type PostState } from "./frontmatter";
 import { renderWritingGuide } from "./writing-guide";
 import { confirmDialog } from "./confirm-dialog";
 import { esc, setStatus } from "./ui";
@@ -34,6 +34,7 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
   el.innerHTML = `
     <section class="card">
       <h3>Posts</h3>
+      <p class="note">Archive takes a post off the site until you unarchive it. This is separate from the site's public Archive page, which lists every live post.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Title</th><th>Date</th><th></th></tr></thead>
@@ -340,7 +341,10 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
     publishBtn.textContent = "Publishing…";
     try {
       await publishPost(slug, buildPost(fields, bodyEl.value));
-      status(`Published. /posts/${slug}/ is live once the deploy finishes (about 1-2 min).`, true);
+      status(fields.draft
+        ? `Saved. "${slug}" is not shown on the site.`
+        : `Published. /posts/${slug}/ is live once the deploy finishes (about 1-2 min).`, true);
+      if (!fields.draft) delete extra.archived;
       enterEditMode(slug);
       void refreshPostList();
     } catch (err) {
@@ -407,19 +411,71 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
     }
   }
 
+  async function archivePost(slug: string, archive: boolean, btn: HTMLButtonElement): Promise<void> {
+    if (archive && !(await confirmDialog(
+      `Archive the post "${slug}"? It disappears from the whole site, including the public Archive page, until you unarchive it. ` +
+      "Its PDF and images still open for anyone who has their direct links, and its text stays in the public GitHub repository.",
+      "Archive",
+    ))) return;
+    btn.disabled = true;
+    try {
+      // Start from the file on GitHub, not the form, so unsaved edits are never published.
+      const { exists, content } = await readPost(slug);
+      if (!exists) {
+        status("That post no longer exists on GitHub.", false);
+        void refreshPostList();
+        return;
+      }
+      await publishPost(slug, setArchived(content, archive));
+      if (editingSlug === slug) {
+        // Keep the open form in step, or the next Update would undo this.
+        draftEl.checked = archive;
+        if (archive) extra.archived = true;
+        else delete extra.archived;
+      }
+      status(archive
+        ? `Archived "${slug}". It leaves the site once the deploy finishes (about 1-2 min).`
+        : `Unarchived "${slug}". /posts/${slug}/ is live again once the deploy finishes (about 1-2 min).`, true);
+      void refreshPostList();
+    } catch (err) {
+      status(`${archive ? "Archive" : "Unarchive"} error: ${err instanceof Error ? err.message : String(err)}`, false);
+      btn.disabled = false;
+    }
+  }
+
+  /** null when the post couldn't be read, so the list never guesses that it is live. */
+  async function loadState(slug: string): Promise<PostState | null> {
+    try {
+      const { exists, content } = await readPost(slug);
+      return exists ? postState(content) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function postTitleHtml(slug: string, title: string, state: PostState | null): string {
+    if (state === "live") return `<a href="/posts/${esc(slug)}/" target="_blank" rel="noopener">${esc(title)}</a>`;
+    // No page on the site to link to.
+    const label = state === "archived" ? "Archived" : state === "draft" ? "Draft" : "Status unknown";
+    return `<span class="tag">${label}</span> ${esc(title)}`;
+  }
+
   async function refreshPostList(): Promise<void> {
     postListEl.innerHTML = `<tr><td colspan="3" class="empty">Loading…</td></tr>`;
     try {
       const { posts } = await listPosts();
       posts.sort((a, b) => (a.date < b.date ? 1 : -1));
+      const states = await Promise.all(posts.map((p) => loadState(p.slug)));
       postListEl.innerHTML = posts.length
-        ? posts.map((p) => `
+        ? posts.map((p, i) => `
           <tr>
-            <td class="truncate"><a href="/posts/${esc(p.slug)}/" target="_blank" rel="noopener">${esc(p.title || p.slug)}</a></td>
+            <td class="truncate">${postTitleHtml(p.slug, p.title || p.slug, states[i])}</td>
             <td class="nowrap">${esc(p.date)}</td>
             <td class="nowrap">
               <button class="btn" data-edit="${esc(p.slug)}">Edit</button>
               <button class="btn" data-latex="${esc(p.slug)}">LaTeX</button>
+              ${states[i] === "live" ? `<button class="btn" data-archive="${esc(p.slug)}">Archive</button>` : ""}
+              ${states[i] === "archived" ? `<button class="btn" data-unarchive="${esc(p.slug)}">Unarchive</button>` : ""}
               <button class="btn danger" data-del="${esc(p.slug)}">Delete</button>
             </td>
           </tr>`).join("")
@@ -431,6 +487,12 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
         btn.addEventListener("click", async () => {
           if (await startEditing(btn.dataset.latex!)) await generateLatex();
         });
+      });
+      postListEl.querySelectorAll<HTMLButtonElement>("[data-archive]").forEach((btn) => {
+        btn.addEventListener("click", () => void archivePost(btn.dataset.archive!, true, btn));
+      });
+      postListEl.querySelectorAll<HTMLButtonElement>("[data-unarchive]").forEach((btn) => {
+        btn.addEventListener("click", () => void archivePost(btn.dataset.unarchive!, false, btn));
       });
       postListEl.querySelectorAll<HTMLButtonElement>("[data-del]").forEach((btn) => {
         btn.addEventListener("click", () => void removePost(btn.dataset.del!, btn));
