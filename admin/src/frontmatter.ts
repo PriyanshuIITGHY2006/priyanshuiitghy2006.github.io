@@ -106,12 +106,17 @@ export function postState(file: string): PostState {
   return fields.extra.archived === true ? "archived" : "draft";
 }
 
-/** Archives or restores a post by editing only those two lines; everything else keeps its exact bytes. */
+/**
+ * Archives or restores a post by editing only those two lines; everything
+ * else keeps its exact bytes. They go at the top because the "Compile blog
+ * PDFs" workflow appends `pdf:` at the bottom: next to each other, the two
+ * edits would conflict when that workflow rebases.
+ */
 export function setArchived(file: string, archived: boolean): string {
-  const m = file.match(/^(---\r?\n)([\s\S]*?)(\r?\n)(---(?:\r?\n[\s\S]*)?)$/);
+  const m = file.match(/^---(\r?\n)([\s\S]*?\r?\n)(---(?:\r?\n[\s\S]*)?)$/);
   if (!m) throw new Error("The post has no front matter.");
-  const [, open, frontMatter, eol, rest] = m;
-  const lines = frontMatter.split(eol).filter((l) => !/^(draft|archived):/.test(l));
-  if (archived) lines.push("draft: true", "archived: true");
-  return open + lines.join(eol) + eol + rest;
+  const [, eol, frontMatter, rest] = m;
+  // Hugo ignores the case of keys, so `Draft:` counts too.
+  const kept = frontMatter.replace(/^(?:draft|archived):.*\r?\n/gim, "");
+  return `---${eol}${archived ? `draft: true${eol}archived: true${eol}` : ""}${kept}${rest}`;
 }

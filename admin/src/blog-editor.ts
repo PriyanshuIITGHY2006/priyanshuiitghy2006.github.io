@@ -626,7 +626,7 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
     return data.workflow_runs.find((r) => Date.parse(r.created_at) >= since - 60_000) ?? null;
   }
 
-  function watchCompile(slug: string, since: number): void {
+  function watchCompile(slug: string, since: number, hidden: boolean): void {
     window.clearTimeout(pollTimer);
     let stage: "compile" | "deploy" = "compile";
     let tries = 0;
@@ -650,7 +650,7 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
           }
         } else if (run && run.status === "completed") {
           showProgress(run.conclusion === "success"
-            ? `Done. <a href="/posts/${encodeURIComponent(slug)}/" target="_blank" rel="noopener">Open the post</a> · <a href="/gallery-media/${encodeURIComponent(slug)}.pdf" target="_blank" rel="noopener">Open the PDF</a>`
+            ? `Done. ${hidden ? "" : `<a href="/posts/${encodeURIComponent(slug)}/" target="_blank" rel="noopener">Open the post</a> · `}<a href="/gallery-media/${encodeURIComponent(slug)}.pdf" target="_blank" rel="noopener">Open the PDF</a>`
             : `<span class="err">PDF committed, but the deploy failed.</span>${link}`);
           compileBtn.disabled = false;
           return;
@@ -676,13 +676,19 @@ export async function renderBlogEditor(el: HTMLElement): Promise<void> {
     }
     await generateLatex();
     if (!latexOut.value) return;
-    if (!(await confirmDialog(`Compile "${slug}" on GitHub and attach the PDF to the post?`, "Compile"))) return;
+    const state = await loadState(slug);
+    const hidden = state === "archived" || state === "draft";
+    if (!(await confirmDialog(
+      `Compile "${slug}" on GitHub and attach the PDF to the post?` +
+      (hidden ? " The post stays off the site, but its PDF will open for anyone who has the direct link." : ""),
+      "Compile",
+    ))) return;
     compileBtn.disabled = true;
     try {
       const since = Date.now();
       await publishLatex(slug, latexOut.value);
       showProgress("LaTeX committed. Waiting for GitHub to start compiling…");
-      watchCompile(slug, since);
+      watchCompile(slug, since, hidden);
     } catch (err) {
       status(`Compile error: ${err instanceof Error ? err.message : String(err)}`, false);
       compileBtn.disabled = false;
